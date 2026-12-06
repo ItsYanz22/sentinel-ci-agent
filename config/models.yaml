@@ -1,0 +1,18 @@
+# Central SIE model registry (one line per model ID, swappable without touching Python code).
+# Quickstart parity models are tested first; Serverless pipeline models follow superlinked.com/models
+# and the SIE Cookbook MODELS.md.
+
+quickstart:
+  encode: BAAI/bge-m3
+  score: Qwen/Qwen3-Reranker-4B
+  extract: urchade/gliner_multi-v2.1
+  generate: Qwen/Qwen3.5-4B
+
+models:
+  embed: BAAI/bge-m3
+  rerank: Qwen/Qwen3-Reranker-4B
+  extract: urchade/gliner_multi-v2.1
+  decide: fastino/GLiNER2.5-Decide
+  guard: Qwen/Qwen3Guard-Gen-4B
+  chat: Qwen/Qwen3.8-27B-FP8
+  pii_redact: superlinked/pii-redact

@@ -56,3 +56,17 @@ CREATE TABLE IF NOT EXISTS outbound_calls (
     status_code INTEGER,
     duration_ms REAL NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sie_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    task TEXT NOT NULL,
+    num_items INTEGER NOT NULL,
+    latency_ms REAL NOT NULL,
+    http_outcome TEXT NOT NULL,
+    served_by TEXT,
+    upstream TEXT,
+    fallback_reason TEXT
+);

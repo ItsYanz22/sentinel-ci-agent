@@ -9,7 +9,11 @@ description = "Safety-gated CI triage, localisation, patching, and verification 
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+  "httpx==0.29.0",
+  "pyyaml==6.0.4",
+  "sie-sdk==0.11.6",
+]
 
 [project.optional-dependencies]
 dev = [
@@ -33,7 +37,7 @@ addopts = "-q"
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-src = ["src", "tests"]
+src = ["src", "tests", "scripts"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "SIM"]
@@ -47,6 +51,10 @@ python_version = "3.12"
 strict = true
 warn_unused_configs = true
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["yaml", "sie_sdk.*"]
+ignore_missing_imports = true
 
 [tool.bandit]
 targets = ["src"]

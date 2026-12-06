@@ -1,0 +1,233 @@
+{
+  "timestamp_utc": "2026-12-06T09:31:35.214568+00:00",
+  "endpoint": "https://api.superlinked.com",
+  "catalog_count": 55,
+  "catalog_models": [
+    "BAAI/bge-m3",
+    "BAAI/bge-m3:multivector",
+    "BAAI/bge-m3:sparse",
+    "IDEA-Research/grounding-dino-base",
+    "Ihor/gliner-biomed-large-v1.0",
+    "MoritzLaurer/deberta-v3-large-zeroshot-v2.0",
+    "Qwen/Qwen3-Embedding-4B",
+    "Qwen/Qwen3-Reranker-0.6B",
+    "Qwen/Qwen3-Reranker-4B",
+    "Qwen/Qwen3-VL-Reranker-2B",
+    "Qwen/Qwen3.5-4B",
+    "Qwen/Qwen3.8-27B-FP8",
+    "Qwen/Qwen3.8-27B-FP8:h100-256k-batch-no-spec",
+    "Qwen/Qwen3Guard-Gen-4B",
+    "Snowflake/snowflake-arctic-embed-l-v2.0",
+    "TomoroAI/tomoro-colqwen3-embed-4b:compact",
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "docling",
+    "docling:ocr",
+    "facebook/sam3",
+    "fastino/GLiNER2.5-Decide",
+    "fastino/gliguard-LLMGuardrails-300M",
+    "fastino/gliner2-base-v1",
+    "fastino/gliner2-large-v1",
+    "google/gemma-4-31B-it:h100-96k-hires-out8k-no-spec",
+    "google/gemma-4-31B-it:h100-96k-hires-thinking-budget512-no-spec",
+    "google/gemma-4-31B-it:h100-96k-hires-thinking-no-spec",
+    "google/madlad400-3b-mt",
+    "google/owlv2-base-patch16-ensemble",
+    "google/siglip-so400m-patch14-384",
+    "google/siglip2-base-patch16-224",
+    "ibm-granite/granite-guardian-3.0-2b",
+    "knowledgator/gliclass-instruct-large-v1.0",
+    "knowledgator/gliner-relex-large-v1.0",
+    "lightonai/GTE-ModernColBERT-v1",
+    "lightonai/GTE-ModernColBERT-v1:long_context",
+    "lightonai/LightOnOCR-2-1B",
+    "lightonai/LightOnOCR-3-4B",
+    "lightonai/LightOnOCR-3-4B:markdown",
+    "numind/NuNER_Zero",
+    "numind/NuNER_Zero-span",
+    "nvidia/parakeet-tdt-0.6b-v3",
+    "openai/whisper-large-v3-turbo",
+    "opensearch-project/opensearch-neural-sparse-encoding-doc-v3-gte",
+    "prithivida/Splade_PP_en_v2",
+    "superlinked/pii-redact",
+    "tencent/Hy-MT2-1.8B",
+    "tencent/R3-embedding-0.6b",
+    "tencent/R3-rerank-0.6b",
+    "urchade/gliner_multi-v2.1",
+    "urchade/gliner_multi_pii-v1",
+    "vllm-sr/d3-ultra",
+    "zai-org/GLM-5.3-Flash:relay",
+    "zai-org/GLM-5.4",
+    "zai-org/GLM-OCR"
+  ],
+  "configured_models": {
+    "embed": "BAAI/bge-m3",
+    "rerank": "Qwen/Qwen3-Reranker-4B",
+    "extract": "urchade/gliner_multi-v2.1",
+    "decide": "fastino/GLiNER2.5-Decide",
+    "guard": "Qwen/Qwen3Guard-Gen-4B",
+    "chat": "Qwen/Qwen3.8-27B-FP8",
+    "pii_redact": "superlinked/pii-redact"
+  },
+  "quickstart_models": {
+    "encode": "BAAI/bge-m3",
+    "score": "Qwen/Qwen3-Reranker-4B",
+    "extract": "urchade/gliner_multi-v2.1",
+    "generate": "Qwen/Qwen3.5-4B"
+  },
+  "checks": [
+    {
+      "capability": "quickstart_encode",
+      "model_id": "BAAI/bge-m3",
+      "success": true,
+      "latency_ms": 453.0,
+      "items": 2,
+      "outcome": "200 OK",
+      "served_by": "local",
+      "upstream": null,
+      "fallback_reason": null,
+      "detail": "dims=1024"
+    },
+    {
+      "capability": "quickstart_score",
+      "model_id": "Qwen/Qwen3-Reranker-4B",
+      "success": true,
+      "latency_ms": 516.0,
+      "items": 2,
+      "outcome": "200 OK",
+      "served_by": "local",
+      "upstream": null,
+      "fallback_reason": null,
+      "detail": "top_rank=0"
+    },
+    {
+      "capability": "quickstart_extract",
+      "model_id": "urchade/gliner_multi-v2.1",
+      "success": true,
+      "latency_ms": 437.0,
+      "items": 1,
+      "outcome": "200 OK",
+      "served_by": "local",
+      "upstream": null,
+      "fallback_reason": null,
+      "detail": "entities=2"
+    },
+    {
+      "capability": "quickstart_generate",
+      "model_id": "Qwen/Qwen3.5-4B",
+      "success": true,
+      "latency_ms": 1266.0,
+      "items": 1,
+      "outcome": "200 OK",
+      "served_by": "local",
+      "upstream": null,
+      "fallback_reason": null,
+      "detail": "text_len=2"
+    },
+    {
+      "capability": "cookbook_decide",
+      "model_id": "fastino/GLiNER2.5-Decide",
+      "success": true,
+      "latency_ms": 1000.0,
+      "items": 1,
+      "outcome": "200 OK",
+      "served_by": "local",
+      "upstream": null,
+      "fallback_reason": null,
+      "detail": "probs={\"real\": 0.7251473534284819, \"flaky\": 0.1449677927903369, \"infra\": 0.12988485378118103}"
+    },
+    {
+      "capability": "cookbook_guard",
+      "model_id": "Qwen/Qwen3Guard-Gen-4B",
+      "success": true,
+      "latency_ms": 562.0,
+      "items": 1,
+      "outcome": "200 OK",
+      "served_by": "local",
+      "upstream": null,
+      "fallback_reason": null,
+      "detail": "verdict=Safe"
+    }
+  ],
+  "usage_ledger": [
+    {
+      "stage": "doctor",
+      "model_id": "catalog",
+      "task": "list_models",
+      "calls": 2,
+      "items": 2,
+      "total_latency_ms": 2422.0
+    },
+    {
+      "stage": "doctor",
+      "model_id": "sentence-transformers/all-MiniLM-L6-v2",
+      "task": "encode",
+      "calls": 1,
+      "items": 2,
+      "total_latency_ms": 344.0
+    },
+    {
+      "stage": "doctor",
+      "model_id": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+      "task": "score",
+      "calls": 1,
+      "items": 2,
+      "total_latency_ms": 468.0
+    },
+    {
+      "stage": "doctor",
+      "model_id": "urchade/gliner_multi-v2.1",
+      "task": "extract",
+      "calls": 2,
+      "items": 2,
+      "total_latency_ms": 937.0
+    },
+    {
+      "stage": "doctor",
+      "model_id": "Qwen/Qwen3-4B-Instruct-2507",
+      "task": "generate",
+      "calls": 1,
+      "items": 1,
+      "total_latency_ms": 1766.0
+    },
+    {
+      "stage": "doctor",
+      "model_id": "fastino/GLiNER2.5-Decide",
+      "task": "decide",
+      "calls": 2,
+      "items": 2,
+      "total_latency_ms": 1734.0
+    },
+    {
+      "stage": "doctor",
+      "model_id": "Qwen/Qwen3Guard-Gen-4B",
+      "task": "chat_completions",
+      "calls": 2,
+      "items": 2,
+      "total_latency_ms": 1046.0
+    },
+    {
+      "stage": "doctor",
+      "model_id": "BAAI/bge-m3",
+      "task": "encode",
+      "calls": 1,
+      "items": 2,
+      "total_latency_ms": 438.0
+    },
+    {
+      "stage": "doctor",
+      "model_id": "Qwen/Qwen3-Reranker-4B",
+      "task": "score",
+      "calls": 1,
+      "items": 2,
+      "total_latency_ms": 500.0
+    },
+    {
+      "stage": "doctor",
+      "model_id": "Qwen/Qwen3.5-4B",
+      "task": "generate",
+      "calls": 1,
+      "items": 1,
+      "total_latency_ms": 1250.0
+    }
+  ]
+}

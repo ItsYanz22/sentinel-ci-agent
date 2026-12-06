@@ -10,7 +10,7 @@ from pathlib import Path
 
 from sentinel.store.permissions import restrict_owner_only
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 _SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
 
@@ -141,6 +141,63 @@ class SentinelStore:
                 (timestamp, method, host, path, status_code, duration_ms),
             )
 
+    def record_sie_call(
+        self,
+        *,
+        timestamp: str,
+        stage: str,
+        model_id: str,
+        task: str,
+        num_items: int,
+        latency_ms: float,
+        http_outcome: str,
+        served_by: str | None = None,
+        upstream: str | None = None,
+        fallback_reason: str | None = None,
+    ) -> None:
+        """Persist a single SIE invocation and its routing metadata."""
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO sie_calls (
+                    timestamp, stage, model_id, task, num_items, latency_ms,
+                    http_outcome, served_by, upstream, fallback_reason
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    timestamp,
+                    stage,
+                    model_id,
+                    task,
+                    num_items,
+                    latency_ms,
+                    http_outcome,
+                    served_by,
+                    upstream,
+                    fallback_reason,
+                ),
+            )
+
+    def get_sie_usage_ledger(self) -> list[dict[str, object]]:
+        """Aggregate real SIE calls from SQLite grouped by stage, model_id, and task."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    stage,
+                    model_id,
+                    task,
+                    COUNT(*) AS calls,
+                    SUM(num_items) AS items,
+                    ROUND(SUM(latency_ms), 2) AS total_latency_ms
+                FROM sie_calls
+                GROUP BY stage, model_id, task
+                ORDER BY MIN(id) ASC;
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def get_run(self, github_run_id: int) -> dict[str, object] | None:
         """Fetch a single run row by GitHub run id."""
         with self.connect() as conn:
@@ -159,6 +216,7 @@ class SentinelStore:
             "triage_results",
             "patches",
             "outbound_calls",
+            "sie_calls",
         }
         if table not in allowed_tables:
             raise ValueError(f"Unknown table name: {table!r}")
@@ -170,6 +228,7 @@ class SentinelStore:
             "triage_results": "SELECT COUNT(*) FROM triage_results;",
             "patches": "SELECT COUNT(*) FROM patches;",
             "outbound_calls": "SELECT COUNT(*) FROM outbound_calls;",
+            "sie_calls": "SELECT COUNT(*) FROM sie_calls;",
         }
         with self.connect() as conn:
             row = conn.execute(queries[table]).fetchone()

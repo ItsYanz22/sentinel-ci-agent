@@ -5,12 +5,14 @@ from __future__ import annotations
 import socket
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from sentinel.cli import main as cli_main
 from sentinel.net import AllowListedHttpClient
-from sentinel.store import AuditLog
+from sentinel.sie import SentinelSIE, run_doctor
+from sentinel.store import AuditLog, SentinelStore
 
 
 class _StubResp:
@@ -59,6 +61,7 @@ def test_no_listening_sockets_in_cli_or_library(
     assert cli_main(["init-db", "--db", str(db_path)]) == 0
     assert cli_main(["backup-db", "--db", str(db_path), "--dest", str(backup_path)]) == 0
     assert cli_main(["check-env"]) == 0
+    assert cli_main(["sie", "ledger", "--db", str(db_path)]) == 0
 
     audit = AuditLog(audit_path)
     audit.append(event_type="test", actor="pytest", tier=0, payload={"ok": True})
@@ -67,3 +70,38 @@ def test_no_listening_sockets_in_cli_or_library(
     client = AllowListedHttpClient(connection_factory=lambda *_: _StubConn())
     resp = client.request("GET", "https://api.superlinked.com/health")
     assert resp.status_code == 200
+
+    class _MockDoctorClient:
+        def list_models(self) -> list[dict[str, Any]]:
+            return [{"name": "BAAI/bge-m3"}]
+
+        def encode(self, *_a: Any, **_kw: Any) -> list[dict[str, Any]]:
+            return [{"dense": [0.1, 0.2]}]
+
+        def score(self, *_a: Any, **_kw: Any) -> dict[str, Any]:
+            return {"scores": [{"rank": 0, "score": 0.9}]}
+
+        def extract(self, *_a: Any, **kw: Any) -> Any:
+            if "output_schema" in kw:
+                return {"data": {"failure_kind": {"probabilities": {"real": 0.9}}}}
+            return [{"entities": []}]
+
+        def generate(self, *_a: Any, **_kw: Any) -> dict[str, Any]:
+            return {"text": "ok"}
+
+        def chat_completions(self, *_a: Any, **_kw: Any) -> dict[str, Any]:
+            return {"choices": [{"message": {"content": "Safety: Safe\nCategories: None"}}]}
+
+        def close(self) -> None:
+            return None
+
+    doc_report = run_doctor(
+        db_path=tmp_path / "doc.sqlite",
+        models_out_path=tmp_path / "models.json",
+        sie_factory=lambda s: SentinelSIE(
+            store=s,
+            client_factory=lambda: _MockDoctorClient(),
+        ),
+    )
+    assert all(c["success"] for c in doc_report["checks"])
+    assert SentinelStore(tmp_path / "doc.sqlite").count_rows("sie_calls") >= 7
