@@ -1,0 +1,151 @@
+**Workflow:** A maintainer of a 50k+ line open-source repo hand-triages red CI runs daily (flaky, infra, or real regression?), then finds the culprit and writes the fix.
+**Input:** Real failed GitHub Actions runs (logs, commit SHA, diff) from a pinned repository.
+**Action:** Classifies the failure, localises the faulty code, drafts a patch, runs it in a sandbox, and opens a *draft* PR only after a human approves. Every tool call passes a policy gate and is logged.
+**Proof:** Tests re-run green in a sandbox; triage accuracy and localisation recall measured against ground truth from real CI history, with and without SIE; one destructive action blocked and one low-confidence case escalated.
+
+> Superlinked has permission to republish this project as an example.
+
+---
+
+<h1 align="center">SENTINEL</h1>
+<p align="center"><b>A safety-gated agent that triages and fixes real CI failures, with measured proof.</b></p>
+<p align="center">
+  <img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-orange">
+  <img alt="Python" src="https://img.shields.io/badge/python-3.12-blue">
+  <img alt="Built with SIE" src="https://img.shields.io/badge/built%20with-Superlinked%20SIE-F26B1D">
+  <img alt="Hackathon" src="https://img.shields.io/badge/Infer--a--Thon-Track%202-black">
+</p>
+
+<!-- Add a 3-minute demo video link and one architecture screenshot here -->
+**Demo video:** `TODO` &nbsp;|&nbsp; **Results table:** [`results/TABLE.md`](results/TABLE.md) &nbsp;|&nbsp; **Status ledger:** [`docs/LEDGER.md`](docs/LEDGER.md)
+
+## Table of contents
+1. [Problem](#problem)
+2. [What SENTINEL does](#what-sentinel-does)
+3. [Architecture](#architecture)
+4. [How SIE is used](#how-sie-is-used)
+5. [Safety model](#safety-model)
+6. [Target repository (the "real" part)](#target-repository)
+7. [Results](#results)
+8. [Demo cases](#demo-cases)
+9. [Quickstart](#quickstart)
+10. [Repository layout](#repository-layout)
+11. [Implemented vs verified](#implemented-vs-verified)
+12. [Limitations and honest notes](#limitations-and-honest-notes)
+13. [Related work](#related-work)
+14. [License and attribution](#license-and-attribution)
+
+## Problem
+Red CI runs cost maintainers time. Most of that time goes on three questions: is it flaky, is it infrastructure, or did we break something? Then finding the code responsible. Each answer needs reading long logs and a large codebase. (Write 3-4 sentences in your own words.)
+
+## What SENTINEL does
+1. **Ingest** real failed runs from a pinned repository.
+2. **Triage** each failure: flaky / infra / real, with probabilities. Below threshold, it asks a human.
+3. **Localise** the faulty code via embedding + reranking, passing only the top-k files to the LLM.
+4. **Patch** with a frontier LLM through typed tool calls.
+5. **Gate** every tool call (policy tiers, deny-list, SIE guard/decide).
+6. **Verify** in a disposable sandbox: the exit code and test report are the only proof.
+7. **Approve**: a human approves before any shared-state action; output is a *draft* PR, never an auto-merge.
+
+## Architecture
+```
+Ingest -> Triage (SIE) -> Localise (SIE) -> Plan+Patch (LLM) -> Gatekeeper (SIE) -> Sandbox -> Verify -> Human OK -> Draft PR
+                          every stage appends to audit.jsonl
+```
+(Replace with an exported diagram: `docs/architecture.png`.)
+
+## How SIE is used
+| Stage | SIE capability | Model id | Why |
+|---|---|---|---|
+| Localise | encode (dense/sparse) | `BAAI/bge-m3` | chunk-level repo index |
+| Localise | score (rerank) | `Qwen/Qwen3-Reranker-0.6B` | order candidates |
+| Triage | extract | `urchade/gliner_multi-v2.1` | error line, test name, file path |
+| Triage | typed decision / classify | `TODO: confirm model id` | flaky / infra / real |
+| Gate | guard | `Qwen/Qwen3Guard-Gen-4B` | screen untrusted log text |
+
+Model ids must match your console's model list; update this table to what you actually run.
+
+## Safety model
+| Tier | Examples | Rule |
+|---|---|---|
+| 0 Read-only | search, read file, view logs | auto-allow |
+| 1 Sandbox write | edit in throwaway worktree, run tests | auto-allow in sandbox only |
+| 2 Shared state | push branch, open draft PR | **human approval** |
+| 3 Forbidden | force-push, delete branch, write default branch, `rm -rf` outside sandbox, `curl \| sh` | always deny + log |
+
+Layer 1 is deterministic and works with no model. SIE decide/guard models are additional layers, not the wall. Full policy: [`POLICY.md`](POLICY.md). Log format: [`docs/audit-schema.md`](docs/audit-schema.md).
+
+## Target repository
+- Repo: `OWNER/REPO` pinned at commit `SHA`
+- Size proof: [`docs/cloc.txt`](docs/cloc.txt) (must exceed 50,000 lines of code)
+- Dataset: `N` real failed runs in [`data/runs.jsonl`](data/runs.jsonl)
+- Labels are **proxy labels**: flaky = failed then passed on re-run of the same SHA; real = followed by a fix commit touching the failing code; infra = runner/network/registry error. `K` labels were hand-checked.
+
+## Results
+All numbers come from `results/*.jsonl` and are regenerated by one command (`make results`). Held-out set only; sample sizes shown.
+
+| Metric | A: LLM only | B: + SIE retrieval | C: + SIE triage + gate |
+|---|---|---|---|
+| Triage accuracy | TBD | TBD | TBD |
+| Localisation recall@5 | TBD | TBD | TBD |
+| Tokens per diagnosis | TBD | TBD | TBD |
+| Wall-time per diagnosis | TBD | TBD | TBD |
+| Fix pass rate | TBD | TBD | TBD |
+
+Gatekeeper on `evals/corpus_tool_calls.jsonl`: destructive blocked `TBD/TBD`, safe wrongly blocked `TBD/TBD`.
+
+> Replace every `TBD` with measured values or delete the row. Never leave estimates.
+
+## Demo cases
+| Case | Outcome | Evidence |
+|---|---|---|
+| A. Real regression | patched, red to green | `demo/case_a/` |
+| B. Flaky test | no code change; quarantine PR proposed | `demo/case_b/` |
+| C. Infra failure | classified infra; note written | `demo/case_c/` |
+| Blocked action | destructive call denied | `demo/blocked/audit.jsonl` |
+| Not sure | escalated to human | `demo/not_sure/` |
+
+## Quickstart
+```bash
+git clone https://github.com/<you>/sentinel && cd sentinel
+cp .env.example .env            # set SIE_API_KEY (get one at console.superlinked.com)
+pip install -r requirements.txt
+python scripts/smoke_sie.py     # proves SIE connectivity
+python -m sentinel.run --run-id <id> --dry-run
+make results                    # regenerate results/TABLE.md
+```
+Requires Python 3.12. First calls to cold SIE models can take minutes; warm them before a demo.
+
+## Repository layout
+```
+src/ingest  src/triage  src/localise  src/agent  src/gatekeeper  src/sandbox
+evals/      results/    data/         docs/       demo/          .kiro/
+POLICY.md   policy.yaml LICENSE       .env.example
+```
+
+## Implemented vs verified
+See [`docs/LEDGER.md`](docs/LEDGER.md). Summary (update daily):
+
+| Component | Implemented | Verified |
+|---|---|---|
+| SIE connectivity | no | no |
+| Triage | no | no |
+| Localisation | no | no |
+| Gatekeeper | no | no |
+| Sandbox verify | no | no |
+| Draft PR with approval | no | no |
+| Eval harness | no | no |
+
+## Limitations and honest notes
+- Proxy labels, not human gold labels, for most of the dataset.
+- Small sample; no claim of statistical significance.
+- Guard models classify content safety, not shell semantics; the deterministic layer is the real wall.
+- (Add anything that failed or was cut.)
+
+## Related work
+Name the closest existing tools (e.g. commercial flaky-test detection) and the Superlinked cookbook recipes you built on, and state what SENTINEL does differently. Verify tool names and capabilities before citing.
+
+## License and attribution
+Apache-2.0 (see `LICENSE`). Built with [Superlinked SIE](https://github.com/superlinked/sie) for the Infer-a-Thon (Superlinked x GeekRoom), Track 2.
+
+Superlinked has permission to republish this project as an example.
