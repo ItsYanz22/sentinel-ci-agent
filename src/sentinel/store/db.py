@@ -1,0 +1,210 @@
+"""Local SQLite persistence with parameterized queries and backup/restore."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+from sentinel.store.permissions import restrict_owner_only
+
+SCHEMA_VERSION = 1
+_SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+
+
+class SentinelStore:
+    """SQLite database wrapper enforcing foreign keys and parameterized queries."""
+
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = db_path
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        """Open a SQLite connection with ``foreign_keys = ON`` enabled."""
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA foreign_keys = ON;")
+            conn.execute("PRAGMA busy_timeout = 5000;")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def init_schema(self) -> None:
+        """Create tables from ``schema.sql`` and enforce owner-only permissions."""
+        ddl = _SCHEMA_PATH.read_text(encoding="utf-8")
+        with self.connect() as conn:
+            conn.executescript(ddl)
+            conn.execute("PRAGMA foreign_keys = ON;")
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?);",
+                (SCHEMA_VERSION, datetime.now(UTC).isoformat()),
+            )
+        restrict_owner_only(self.db_path)
+
+    def foreign_keys_enabled(self) -> bool:
+        """Return True when SQLite reports ``PRAGMA foreign_keys`` is active."""
+        with self.connect() as conn:
+            row = conn.execute("PRAGMA foreign_keys;").fetchone()
+        return bool(row is not None and row[0] == 1)
+
+    def register_repo(
+        self,
+        owner_repo: str,
+        pinned_sha: str,
+        loc_count: int | None = None,
+    ) -> int:
+        """Insert or update a target repository record and return its row id."""
+        now = datetime.now(UTC).isoformat()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO repos (owner_repo, pinned_sha, loc_count, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(owner_repo) DO UPDATE SET
+                    pinned_sha = excluded.pinned_sha,
+                    loc_count = COALESCE(excluded.loc_count, repos.loc_count);
+                """,
+                (owner_repo, pinned_sha, loc_count, now),
+            )
+            row = conn.execute(
+                "SELECT id FROM repos WHERE owner_repo = ?;",
+                (owner_repo,),
+            ).fetchone()
+        if row is None:
+            raise RuntimeError(f"Failed to retrieve repo row for {owner_repo}")
+        return int(row["id"])
+
+    def record_run(
+        self,
+        *,
+        repo_id: int,
+        github_run_id: int,
+        head_sha: str,
+        workflow_name: str | None = None,
+        conclusion: str | None = None,
+        proxy_label: str | None = None,
+        split: str | None = None,
+        log_excerpt: str | None = None,
+    ) -> int:
+        """Insert a CI workflow run linked to ``repo_id`` and return its row id."""
+        now = datetime.now(UTC).isoformat()
+        with self.connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO runs (
+                    repo_id, github_run_id, head_sha, workflow_name,
+                    conclusion, proxy_label, split, log_excerpt, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    repo_id,
+                    github_run_id,
+                    head_sha,
+                    workflow_name,
+                    conclusion,
+                    proxy_label,
+                    split,
+                    log_excerpt,
+                    now,
+                ),
+            )
+            if cursor.lastrowid is None:
+                raise RuntimeError("SQLite did not return lastrowid for inserted run.")
+            return int(cursor.lastrowid)
+
+    def record_outbound_call(
+        self,
+        *,
+        timestamp: str,
+        method: str,
+        host: str,
+        path: str,
+        status_code: int | None,
+        duration_ms: float,
+    ) -> None:
+        """Persist outbound host call metadata using parameterized SQL."""
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO outbound_calls (timestamp, method, host, path, status_code, duration_ms)
+                VALUES (?, ?, ?, ?, ?, ?);
+                """,
+                (timestamp, method, host, path, status_code, duration_ms),
+            )
+
+    def get_run(self, github_run_id: int) -> dict[str, object] | None:
+        """Fetch a single run row by GitHub run id."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM runs WHERE github_run_id = ?;",
+                (github_run_id,),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def count_rows(self, table: str) -> int:
+        """Count rows in an allow-listed table name."""
+        allowed_tables = {
+            "schema_migrations",
+            "repos",
+            "runs",
+            "triage_results",
+            "patches",
+            "outbound_calls",
+        }
+        if table not in allowed_tables:
+            raise ValueError(f"Unknown table name: {table!r}")
+        # Table name is validated against fixed allow-list above; not user-supplied SQL.
+        queries = {
+            "schema_migrations": "SELECT COUNT(*) FROM schema_migrations;",
+            "repos": "SELECT COUNT(*) FROM repos;",
+            "runs": "SELECT COUNT(*) FROM runs;",
+            "triage_results": "SELECT COUNT(*) FROM triage_results;",
+            "patches": "SELECT COUNT(*) FROM patches;",
+            "outbound_calls": "SELECT COUNT(*) FROM outbound_calls;",
+        }
+        with self.connect() as conn:
+            row = conn.execute(queries[table]).fetchone()
+        return int(row[0]) if row is not None else 0
+
+    def backup(self, dest_path: Path) -> None:
+        """Create an online SQLite backup at ``dest_path`` with owner-only permissions."""
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as src_conn:
+            dest_conn = sqlite3.connect(str(dest_path), timeout=5.0)
+            try:
+                src_conn.backup(dest_conn)
+                dest_conn.commit()
+            finally:
+                dest_conn.close()
+        restrict_owner_only(dest_path)
+
+    @classmethod
+    def restore(cls, backup_path: Path, target_path: Path) -> SentinelStore:
+        """Verify integrity of ``backup_path``, restore to ``target_path``, and return store."""
+        if not backup_path.exists():
+            raise FileNotFoundError(f"Backup database not found: {backup_path}")
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        src_conn = sqlite3.connect(str(backup_path), timeout=5.0)
+        try:
+            check_row = src_conn.execute("PRAGMA integrity_check;").fetchone()
+            if check_row is None or check_row[0] != "ok":
+                raise RuntimeError(f"Backup integrity_check failed: {check_row}")
+            dest_conn = sqlite3.connect(str(target_path), timeout=5.0)
+            try:
+                src_conn.backup(dest_conn)
+                dest_conn.commit()
+            finally:
+                dest_conn.close()
+        finally:
+            src_conn.close()
+        restrict_owner_only(target_path)
+        return cls(target_path)
