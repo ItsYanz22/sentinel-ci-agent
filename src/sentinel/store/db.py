@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -10,8 +11,15 @@ from pathlib import Path
 
 from sentinel.store.permissions import restrict_owner_only
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 _SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+_RUN_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("job_name", "TEXT"),
+    ("html_url", "TEXT"),
+    ("label_source", "TEXT"),
+    ("fix_commit_sha", "TEXT"),
+    ("fix_files_json", "TEXT"),
+)
 
 
 class SentinelStore:
@@ -43,6 +51,13 @@ class SentinelStore:
         with self.connect() as conn:
             conn.executescript(ddl)
             conn.execute("PRAGMA foreign_keys = ON;")
+            existing_cols = {
+                str(row["name"]) for row in conn.execute("PRAGMA table_info(runs);").fetchall()
+            }
+            for col_name, col_type in _RUN_MIGRATION_COLUMNS:
+                if col_name not in existing_cols:
+                    # Constant column definitions from _RUN_MIGRATION_COLUMNS tuple.
+                    conn.execute(f"ALTER TABLE runs ADD COLUMN {col_name} {col_type};")
             conn.execute(
                 "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?);",
                 (SCHEMA_VERSION, datetime.now(UTC).isoformat()),
@@ -89,36 +104,126 @@ class SentinelStore:
         github_run_id: int,
         head_sha: str,
         workflow_name: str | None = None,
+        job_name: str | None = None,
+        html_url: str | None = None,
         conclusion: str | None = None,
         proxy_label: str | None = None,
+        label_source: str | None = None,
         split: str | None = None,
         log_excerpt: str | None = None,
+        fix_commit_sha: str | None = None,
+        fix_files: list[str] | tuple[str, ...] | None = None,
     ) -> int:
-        """Insert a CI workflow run linked to ``repo_id`` and return its row id."""
+        """Insert or update a CI workflow run linked to ``repo_id`` and return its row id."""
         now = datetime.now(UTC).isoformat()
+        fix_files_json = json.dumps(list(fix_files)) if fix_files is not None else None
         with self.connect() as conn:
-            cursor = conn.execute(
+            conn.execute(
                 """
                 INSERT INTO runs (
-                    repo_id, github_run_id, head_sha, workflow_name,
-                    conclusion, proxy_label, split, log_excerpt, created_at
+                    repo_id, github_run_id, head_sha, workflow_name, job_name, html_url,
+                    conclusion, proxy_label, label_source, split, log_excerpt,
+                    fix_commit_sha, fix_files_json, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(github_run_id) DO UPDATE SET
+                    head_sha = excluded.head_sha,
+                    workflow_name = excluded.workflow_name,
+                    job_name = excluded.job_name,
+                    html_url = excluded.html_url,
+                    conclusion = excluded.conclusion,
+                    proxy_label = excluded.proxy_label,
+                    label_source = excluded.label_source,
+                    split = excluded.split,
+                    log_excerpt = excluded.log_excerpt,
+                    fix_commit_sha = excluded.fix_commit_sha,
+                    fix_files_json = excluded.fix_files_json;
                 """,
                 (
                     repo_id,
                     github_run_id,
                     head_sha,
                     workflow_name,
+                    job_name,
+                    html_url,
                     conclusion,
                     proxy_label,
+                    label_source,
                     split,
                     log_excerpt,
+                    fix_commit_sha,
+                    fix_files_json,
+                    now,
+                ),
+            )
+            row = conn.execute(
+                "SELECT id FROM runs WHERE github_run_id = ?;",
+                (github_run_id,),
+            ).fetchone()
+        if row is None:
+            raise RuntimeError(f"Failed to retrieve run row for {github_run_id}")
+        return int(row["id"])
+
+    def list_runs(self, *, split: str | None = None) -> list[dict[str, object]]:
+        """Return persisted runs, optionally filtered by ``split`` (``dev`` or ``held_out``)."""
+        with self.connect() as conn:
+            if split is None:
+                rows = conn.execute("SELECT * FROM runs ORDER BY github_run_id DESC;").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM runs WHERE split = ? ORDER BY github_run_id DESC;",
+                    (split,),
+                ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_label_counts(self) -> list[dict[str, object]]:
+        """Return counts grouped by ``split`` and ``proxy_label``."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT COALESCE(split, 'unassigned') AS split,
+                       COALESCE(proxy_label, 'unlabelled') AS proxy_label,
+                       COUNT(*) AS count
+                FROM runs
+                GROUP BY split, proxy_label
+                ORDER BY split ASC, proxy_label ASC;
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def record_triage_result(
+        self,
+        *,
+        run_id: int,
+        predicted_label: str,
+        confidence: float,
+        probabilities: dict[str, float],
+        extracted: dict[str, object],
+        escalated: bool,
+    ) -> int:
+        """Persist a triage prediction and extracted signals for ``run_id``."""
+        now = datetime.now(UTC).isoformat()
+        with self.connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO triage_results (
+                    run_id, predicted_label, confidence, probabilities_json,
+                    extracted_json, escalated, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    run_id,
+                    predicted_label,
+                    confidence,
+                    json.dumps(probabilities, sort_keys=True),
+                    json.dumps(extracted, sort_keys=True),
+                    1 if escalated else 0,
                     now,
                 ),
             )
             if cursor.lastrowid is None:
-                raise RuntimeError("SQLite did not return lastrowid for inserted run.")
+                raise RuntimeError("SQLite did not return lastrowid for triage_results.")
             return int(cursor.lastrowid)
 
     def record_outbound_call(

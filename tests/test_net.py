@@ -204,3 +204,26 @@ def test_parse_retry_after_clamps() -> None:
     assert parse_retry_after("15", max_seconds=10.0) == 10.0
     assert parse_retry_after("3") == 3.0
     assert parse_retry_after("invalid") is None
+
+
+def test_allowed_host_suffix_strips_auth_on_redirect() -> None:
+    queue: list[tuple[int, bytes, dict[str, str] | None]] = [
+        (302, b"", {"Location": "https://productionresultssa9.blob.core.windows.net/logs/1.txt"}),
+        (200, b"log line", None),
+    ]
+    conn = _MockHttpsConnection(queue)
+    client = AllowListedHttpClient(
+        extra_allowed_host_suffixes=[".blob.core.windows.net"],
+        connection_factory=lambda *_: conn,
+    )
+    resp = client.request(
+        "GET",
+        "https://api.github.com/repos/org/repo/actions/jobs/1/logs",
+        headers={"Authorization": "Bearer secret-gh-token"},
+    )
+    assert resp.status_code == 200
+    assert resp.body == b"log line"
+    assert "Authorization" in conn.requests[0][3]
+    assert "Authorization" not in conn.requests[1][3]
+    with pytest.raises(NetworkPolicyError):
+        AllowListedHttpClient(extra_allowed_host_suffixes=["blob.core.windows.net"])

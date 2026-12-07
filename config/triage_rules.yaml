@@ -1,0 +1,23 @@
+# Triage extraction & classification rules for SENTINEL.
+# Thresholds are tuned on the dev split only (never on held_out).
+
+extract:
+  labels:
+    - error line
+    - test name
+    - exception type
+    - file path
+  max_input_words: 220
+
+decide:
+  question_id: failure_kind
+  instructions: Classify why this CI workflow run failed.
+  criteria:
+    real: Deterministic code bug, test assertion failure, TypeError, AttributeError, or regression in repository source or tests.
+    flaky: Intermittent timing race, transient external doc-check-links failure, Dependabot updater error, or pass-on-rerun failure.
+    infra: Runner outage, DNS resolution failure, network timeout, HTTP 502/503, registry outage, or disk space error.
+
+thresholds:
+  min_confidence: 0.60
+  min_margin: 0.25
+  summary_max_words: 120

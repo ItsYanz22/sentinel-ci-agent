@@ -135,20 +135,36 @@ def _is_ip_or_local(host: str) -> bool:
     return True
 
 
-def validate_allowed_host(host: str, allowed_hosts: Iterable[str]) -> str:
-    """Validate and normalize a hostname against the allow-list."""
+def validate_allowed_host(
+    host: str,
+    allowed_hosts: Iterable[str],
+    allowed_suffixes: Iterable[str] = (),
+) -> str:
+    """Validate and normalize a hostname against the allow-list (and optional domain suffixes)."""
     normalized = host.strip().lower().rstrip(".")
     if not normalized or _is_ip_or_local(normalized):
         raise DisallowedHostError(f"Host {host!r} is local or an IP literal and is forbidden.")
     allowed_normalized = {h.strip().lower().rstrip(".") for h in allowed_hosts if h.strip()}
-    if normalized not in allowed_normalized:
-        raise DisallowedHostError(
-            f"Host {normalized!r} is not in outbound allow-list: {sorted(allowed_normalized)}"
-        )
-    return normalized
+    if normalized in allowed_normalized:
+        return normalized
+    suffixes_normalized = [
+        s.strip().lower().rstrip(".") for s in allowed_suffixes if s.strip().startswith(".")
+    ]
+    if any(
+        normalized.endswith(suffix) and len(normalized) > len(suffix)
+        for suffix in suffixes_normalized
+    ):
+        return normalized
+    raise DisallowedHostError(
+        f"Host {normalized!r} is not in outbound allow-list: {sorted(allowed_normalized)}"
+    )
 
 
-def validate_url(url: str, allowed_hosts: Iterable[str]) -> tuple[str, str]:
+def validate_url(
+    url: str,
+    allowed_hosts: Iterable[str],
+    allowed_suffixes: Iterable[str] = (),
+) -> tuple[str, str]:
     """Validate that ``url`` uses HTTPS on an allow-listed host without credentials.
 
     Returns ``(normalized_host, path_without_query)``.
@@ -162,7 +178,7 @@ def validate_url(url: str, allowed_hosts: Iterable[str]) -> tuple[str, str]:
         raise NetworkPolicyError(f"URL {url!r} is missing a hostname.")
     if parsed.port not in (None, 443):
         raise NetworkPolicyError(f"Non-standard port {parsed.port} is forbidden; only 443 allowed.")
-    host = validate_allowed_host(parsed.hostname, allowed_hosts)
+    host = validate_allowed_host(parsed.hostname, allowed_hosts, allowed_suffixes)
     path = parsed.path or "/"
     return host, path
 
@@ -196,6 +212,7 @@ class AllowListedHttpClient:
     """Outbound-only HTTPS client restricted to an explicit host allow-list."""
 
     extra_allowed_hosts: Iterable[str] = ()
+    extra_allowed_host_suffixes: Iterable[str] = ()
     default_timeout: float = 30.0
     max_retries: int = 3
     max_redirects: int = 5
@@ -206,6 +223,7 @@ class AllowListedHttpClient:
     _records: list[OutboundCallRecord] = field(default_factory=list, init=False, repr=False)
     _ssl_context: ssl.SSLContext = field(init=False, repr=False)
     allowed_hosts: frozenset[str] = field(init=False)
+    allowed_suffixes: frozenset[str] = field(init=False)
 
     def __post_init__(self) -> None:
         if self.default_timeout <= 0:
@@ -221,7 +239,15 @@ class AllowListedHttpClient:
         for host in self.extra_allowed_hosts:
             if host.strip():
                 hosts.add(self._normalize_extra_host(host))
+        suffixes: set[str] = set()
+        for suffix in self.extra_allowed_host_suffixes:
+            cleaned = suffix.strip().lower().rstrip(".")
+            if cleaned:
+                if not cleaned.startswith(".") or cleaned.count(".") < 2 or "/" in cleaned:
+                    raise NetworkPolicyError(f"Invalid allow-list host suffix: {suffix!r}")
+                suffixes.add(cleaned)
         self.allowed_hosts = frozenset(hosts)
+        self.allowed_suffixes = frozenset(suffixes)
         self._ssl_context = ssl.create_default_context()
 
     @staticmethod
@@ -266,7 +292,7 @@ class AllowListedHttpClient:
         body: bytes | None,
         timeout: float,
     ) -> HttpResponseData:
-        host, log_path = validate_url(url, self.allowed_hosts)
+        host, log_path = validate_url(url, self.allowed_hosts, self.allowed_suffixes)
         target = _path_and_query(url)
         start = time.monotonic()
         conn: HttpsConnectionLike | None = None
@@ -358,7 +384,7 @@ class AllowListedHttpClient:
                         f"Exceeded max_redirects ({self.max_redirects}) from {response.host}."
                     )
                 next_url = urllib.parse.urljoin(current_url, location)
-                next_host, _ = validate_url(next_url, self.allowed_hosts)
+                next_host, _ = validate_url(next_url, self.allowed_hosts, self.allowed_suffixes)
                 # Strip Authorization header if redirecting across allow-listed hosts.
                 if next_host != response.host:
                     req_headers = {

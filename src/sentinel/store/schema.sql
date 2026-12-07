@@ -19,10 +19,15 @@ CREATE TABLE IF NOT EXISTS runs (
     github_run_id INTEGER NOT NULL UNIQUE,
     head_sha TEXT NOT NULL,
     workflow_name TEXT,
+    job_name TEXT,
+    html_url TEXT,
     conclusion TEXT,
     proxy_label TEXT,
+    label_source TEXT,
     split TEXT,
     log_excerpt TEXT,
+    fix_commit_sha TEXT,
+    fix_files_json TEXT,
     created_at TEXT NOT NULL
 );
 

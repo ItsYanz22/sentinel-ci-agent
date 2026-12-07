@@ -9,8 +9,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from sentinel.sie import DEFAULT_MODELS_PATH, load_dotenv_safe, run_doctor
+from sentinel.ingest import GitHubIngestor, ingest_target_runs
+from sentinel.sie import DEFAULT_MODELS_PATH, SentinelSIE, load_dotenv_safe, run_doctor
 from sentinel.store import SentinelStore, verify_audit_log
+from sentinel.triage import DEFAULT_TRIAGE_RULES_PATH, evaluate_triage_split
 
 _ENV_KEYS: tuple[str, ...] = (
     "SIE_API_KEY",
@@ -101,6 +103,80 @@ def _cmd_sie_ledger(db_path: Path) -> int:
     return 0
 
 
+def _cmd_ingest(
+    *,
+    repo: str,
+    db_path: Path,
+    out_jsonl: Path,
+    limit: int,
+    loc_count: int | None,
+    pinned_sha: str | None,
+    no_sie_pii: bool,
+) -> int:
+    store = SentinelStore(db_path)
+    store.init_schema()
+    ingestor = GitHubIngestor(store=store)
+    sie = None if no_sie_pii else SentinelSIE(store=store)
+    try:
+        runs = ingest_target_runs(
+            owner_repo=repo,
+            store=store,
+            ingestor=ingestor,
+            sie=sie,
+            use_sie_pii=not no_sie_pii,
+            limit=limit,
+            out_jsonl_path=out_jsonl,
+            loc_count=loc_count,
+            pinned_sha=pinned_sha,
+        )
+    finally:
+        if sie is not None:
+            sie.close()
+    print(f"Ingested {len(runs)} failed runs from {repo} -> {out_jsonl} & {db_path}")
+    print("Label counts by split:")
+    for row in store.get_label_counts():
+        print(f"  split={row['split']} | label={row['proxy_label']} | count={row['count']}")
+    if ingestor.blocked_redirect_hosts:
+        print(
+            "Note: allow-list blocked off-domain log redirects: "
+            f"{len(ingestor.blocked_redirect_hosts)} occurrence(s)"
+        )
+    return 0
+
+
+def _cmd_triage(
+    *,
+    split: str,
+    db_path: Path,
+    rules_path: Path,
+    no_persist: bool,
+) -> int:
+    store = SentinelStore(db_path)
+    store.init_schema()
+    with SentinelSIE(store=store) as sie:
+        metrics, details = evaluate_triage_split(
+            store=store,
+            sie=sie,
+            split=split,
+            rules_path=rules_path,
+            persist=not no_persist,
+        )
+    print(
+        f"Triage ({metrics.split}): correct={metrics.correct}/{metrics.evaluated_runs} "
+        f"(accuracy={metrics.accuracy:.4f}, macro_f1={metrics.macro_f1:.4f}, "
+        f"escalated={metrics.escalated}/{metrics.total_runs}, "
+        f"unknown_proxy={metrics.unknown_label_runs})"
+    )
+    print(f"Per-class F1 ({metrics.classes_present}): {metrics.per_class_f1}")
+    for gh_id, gold, dec in details:
+        print(
+            f"  run={gh_id} gold={gold} pred={dec.predicted_label} "
+            f"conf={dec.confidence:.3f} margin={dec.margin:.3f} "
+            f"raw={dec.top_raw_label} escalated={dec.escalated}"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the SENTINEL CLI argument parser."""
     parser = argparse.ArgumentParser(
@@ -136,6 +212,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_led = sie_sub.add_parser("ledger", help="Print the SIE usage ledger from SQLite.")
     p_led.add_argument("--db", type=Path, default=Path("data/sentinel.sqlite"))
 
+    p_ing = sub.add_parser("ingest", help="Ingest failed GitHub Actions runs for a target repo.")
+    p_ing.add_argument("--repo", required=True, help="Target OWNER/REPO")
+    p_ing.add_argument("--db", type=Path, default=Path("data/sentinel.sqlite"))
+    p_ing.add_argument("--out", type=Path, default=Path("data/runs.jsonl"))
+    p_ing.add_argument("--limit", type=int, default=35)
+    p_ing.add_argument("--loc", type=int, default=None)
+    p_ing.add_argument("--sha", default=None)
+    p_ing.add_argument("--no-sie-pii", action="store_true")
+
+    p_tri = sub.add_parser("triage", help="Run SIE triage on a split (defaults to dev).")
+    p_tri.add_argument("--split", default="dev", choices=["dev", "held_out"])
+    p_tri.add_argument("--db", type=Path, default=Path("data/sentinel.sqlite"))
+    p_tri.add_argument("--rules", type=Path, default=DEFAULT_TRIAGE_RULES_PATH)
+    p_tri.add_argument("--no-persist", action="store_true")
+
     return parser
 
 
@@ -156,6 +247,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_sie_doctor(args.db, args.models, args.out)
         if args.sie_command == "ledger":
             return _cmd_sie_ledger(args.db)
+    if args.command == "ingest":
+        return _cmd_ingest(
+            repo=args.repo,
+            db_path=args.db,
+            out_jsonl=args.out,
+            limit=args.limit,
+            loc_count=args.loc,
+            pinned_sha=args.sha,
+            no_sie_pii=args.no_sie_pii,
+        )
+    if args.command == "triage":
+        return _cmd_triage(
+            split=args.split,
+            db_path=args.db,
+            rules_path=args.rules,
+            no_persist=args.no_persist,
+        )
     parser.error(f"Unknown command: {args.command}")
     return 2
 

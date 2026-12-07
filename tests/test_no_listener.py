@@ -13,6 +13,7 @@ from sentinel.cli import main as cli_main
 from sentinel.net import AllowListedHttpClient
 from sentinel.sie import SentinelSIE, run_doctor
 from sentinel.store import AuditLog, SentinelStore
+from sentinel.triage import classify_failure
 
 
 class _StubResp:
@@ -105,3 +106,10 @@ def test_no_listening_sockets_in_cli_or_library(
     )
     assert all(c["success"] for c in doc_report["checks"])
     assert SentinelStore(tmp_path / "doc.sqlite").count_rows("sie_calls") >= 7
+
+    sie_triage = SentinelSIE(
+        store=SentinelStore(tmp_path / "doc.sqlite"),
+        client_factory=lambda: _MockDoctorClient(),
+    )
+    tri = classify_failure("FAILED test_a.py::test_1 - AssertionError", sie=sie_triage)
+    assert tri.predicted_label in {"real", "flaky", "infra", "not_sure"}
