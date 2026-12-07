@@ -11,8 +11,9 @@ from typing import Any
 
 from sentinel.ingest import GitHubIngestor, ingest_target_runs
 from sentinel.localise import evaluate_localisation_split, index_repository
+from sentinel.sandbox import verify_patch
 from sentinel.sie import DEFAULT_MODELS_PATH, SentinelSIE, load_dotenv_safe, run_doctor
-from sentinel.store import SentinelStore, verify_audit_log
+from sentinel.store import AuditLog, SentinelStore, verify_audit_log
 from sentinel.triage import DEFAULT_TRIAGE_RULES_PATH, evaluate_triage_split
 
 _ENV_KEYS: tuple[str, ...] = (
@@ -242,6 +243,44 @@ def _cmd_localise(
     return 0
 
 
+def _cmd_sandbox_verify(
+    *,
+    repo_dir: Path,
+    patch_file: Path,
+    ref: str | None,
+    targets: list[str],
+    require_initial_fail: bool,
+    db_path: Path | None,
+    run_id: int | None,
+    audit_path: Path | None,
+    timeout_seconds: float,
+) -> int:
+    diff_text = patch_file.read_text(encoding="utf-8")
+    store = SentinelStore(db_path) if (db_path is not None and run_id is not None) else None
+    audit_log = AuditLog(audit_path) if audit_path is not None else None
+    result = verify_patch(
+        repo_root=repo_dir,
+        ref=ref,
+        diff_text=diff_text,
+        test_targets=targets or None,
+        require_initial_fail=require_initial_fail,
+        timeout_seconds=timeout_seconds,
+        audit_log=audit_log,
+        store=store,
+        run_id=run_id,
+    )
+    print(
+        f"SandboxVerify (mode={result.mode}): verified={result.verified}, "
+        f"exit_code={result.test_exit_code}, initial_exit_code={result.initial_exit_code}, "
+        f"collected={result.summary.collected}, passed={result.summary.passed}, "
+        f"failed={result.summary.failed}, errors={result.summary.errors}, "
+        f"duration_ms={result.duration_ms:.1f}"
+    )
+    if result.blocked_reason:
+        print(f"  blocked_reason={result.blocked_reason}")
+    return 0 if result.verified else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the SENTINEL CLI argument parser."""
     parser = argparse.ArgumentParser(
@@ -306,6 +345,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_loc.add_argument("--db", type=Path, default=Path("data/sentinel.sqlite"))
     p_loc.add_argument("--top-k", type=int, default=5)
 
+    p_sbx = sub.add_parser(
+        "sandbox-verify", help="Apply a unified diff in a disposable sandbox and run pytest."
+    )
+    p_sbx.add_argument("--repo-dir", type=Path, default=Path("data/raw/repo"))
+    p_sbx.add_argument("--patch", type=Path, required=True)
+    p_sbx.add_argument("--ref", default=None)
+    p_sbx.add_argument("--target", action="append", default=[])
+    p_sbx.add_argument("--require-initial-fail", action="store_true")
+    p_sbx.add_argument("--db", type=Path, default=None)
+    p_sbx.add_argument("--run-id", type=int, default=None)
+    p_sbx.add_argument("--audit-log", type=Path, default=None)
+    p_sbx.add_argument("--timeout", type=float, default=60.0)
+
     return parser
 
 
@@ -358,6 +410,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             split=args.split,
             db_path=args.db,
             top_k=args.top_k,
+        )
+    if args.command == "sandbox-verify":
+        return _cmd_sandbox_verify(
+            repo_dir=args.repo_dir,
+            patch_file=args.patch,
+            ref=args.ref,
+            targets=args.target,
+            require_initial_fail=args.require_initial_fail,
+            db_path=args.db,
+            run_id=args.run_id,
+            audit_path=args.audit_log,
+            timeout_seconds=args.timeout,
         )
     parser.error(f"Unknown command: {args.command}")
     return 2

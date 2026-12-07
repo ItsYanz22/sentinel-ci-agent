@@ -226,6 +226,50 @@ class SentinelStore:
                 raise RuntimeError("SQLite did not return lastrowid for triage_results.")
             return int(cursor.lastrowid)
 
+    def record_patch(
+        self,
+        *,
+        run_id: int,
+        arm: str,
+        diff_text: str,
+        test_exit_code: int | None,
+        verified: bool,
+    ) -> int:
+        """Persist a candidate or verified patch row for ``run_id`` and return its id."""
+        now = datetime.now(UTC).isoformat()
+        with self.connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO patches (
+                    run_id, arm, diff_text, test_exit_code, verified, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    run_id,
+                    arm,
+                    diff_text,
+                    test_exit_code,
+                    1 if verified else 0,
+                    now,
+                ),
+            )
+            if cursor.lastrowid is None:
+                raise RuntimeError("SQLite did not return lastrowid for patches.")
+            return int(cursor.lastrowid)
+
+    def get_patches(self, *, run_id: int | None = None) -> list[dict[str, object]]:
+        """Return persisted patches, optionally filtered by ``run_id``."""
+        with self.connect() as conn:
+            if run_id is None:
+                rows = conn.execute("SELECT * FROM patches ORDER BY id ASC;").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM patches WHERE run_id = ? ORDER BY id ASC;",
+                    (run_id,),
+                ).fetchall()
+        return [dict(row) for row in rows]
+
     def get_repo_id(self, owner_repo: str) -> int | None:
         """Look up repo row id by ``owner_repo``."""
         with self.connect() as conn:
