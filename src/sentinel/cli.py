@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from sentinel.agent import AgentBudget, run_sentinel_agent
 from sentinel.ingest import GitHubIngestor, ingest_target_runs
 from sentinel.localise import evaluate_localisation_split, index_repository
 from sentinel.sandbox import verify_patch
@@ -281,6 +282,90 @@ def _cmd_sandbox_verify(
     return 0 if result.verified else 1
 
 
+def _cmd_fix(
+    *,
+    repo: str,
+    repo_dir: Path,
+    db_path: Path,
+    github_run_id: int | None,
+    log_file: Path | None,
+    targets: list[str],
+    require_initial_fail: bool,
+    max_steps: int,
+    max_tokens: int,
+    audit_path: Path | None,
+    arm: str,
+    allow_held_out: bool,
+) -> int:
+    store = SentinelStore(db_path)
+    store.init_schema()
+    repo_id = store.get_repo_id(repo)
+    if repo_id is None:
+        print(f"Repository {repo!r} is not indexed in {db_path}.", file=sys.stderr)
+        return 2
+
+    run_id: int | None = None
+    ref: str | None = None
+    if github_run_id is not None:
+        matches = [
+            r
+            for r in store.list_runs()
+            if int(str(r.get("github_run_id", 0))) == github_run_id
+        ]
+        if not matches:
+            print(f"Run {github_run_id} not found in {db_path}.", file=sys.stderr)
+            return 2
+        row = matches[0]
+        if str(row.get("split") or "") == "held_out" and not allow_held_out:
+            print(
+                f"Refusing to run sentinel fix on held_out run {github_run_id}.",
+                file=sys.stderr,
+            )
+            return 2
+        run_id = int(str(row["id"]))
+        log_excerpt = str(row.get("log_excerpt") or "")
+        ref_val = row.get("head_sha")
+        ref = str(ref_val) if ref_val else None
+    elif log_file is not None:
+        log_excerpt = log_file.read_text(encoding="utf-8")
+    else:
+        print("Specify either --github-run-id or --log-file.", file=sys.stderr)
+        return 2
+
+    audit_log = AuditLog(audit_path) if audit_path is not None else None
+    budget = AgentBudget(max_steps=max_steps, max_total_tokens=max_tokens)
+    with SentinelSIE(store=store) as sie:
+        result = run_sentinel_agent(
+            log_excerpt=log_excerpt,
+            repo_id=repo_id,
+            repo_root=repo_dir,
+            store=store,
+            sie=sie,
+            ref=ref,
+            run_id=run_id,
+            github_run_id=github_run_id,
+            test_targets=targets or None,
+            require_initial_fail=require_initial_fail,
+            budget=budget,
+            audit_log=audit_log,
+            arm=arm,
+        )
+
+    print(
+        f"Fix ({result.outcome}): verified={result.verified}, "
+        f"triage={result.triage.predicted_label} ({result.triage.confidence:.2f}), "
+        f"steps={len(result.steps)}, tokens={result.total_tokens}, "
+        f"wall={result.wall_seconds:.2f}s"
+    )
+    if result.pr_proposal_decision is not None:
+        print(
+            f"  PR proposal tier={result.pr_proposal_decision.tier}, "
+            f"action={result.pr_proposal_decision.action}, "
+            f"requires_human_approval={result.pr_proposal_decision.requires_human_approval}"
+        )
+    return 0 if result.verified else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the SENTINEL CLI argument parser."""
     parser = argparse.ArgumentParser(
@@ -358,6 +443,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_sbx.add_argument("--audit-log", type=Path, default=None)
     p_sbx.add_argument("--timeout", type=float, default=60.0)
 
+    p_fix = sub.add_parser(
+        "fix", help="Run the bounded SENTINEL end-to-end debugging agent on a CI failure."
+    )
+    p_fix.add_argument("--repo", default="pytest-dev/pytest")
+    p_fix.add_argument("--repo-dir", type=Path, default=Path("data/raw/repo"))
+    p_fix.add_argument("--db", type=Path, default=Path("data/sentinel.sqlite"))
+    p_fix.add_argument("--github-run-id", type=int, default=None)
+    p_fix.add_argument("--log-file", type=Path, default=None)
+    p_fix.add_argument("--target", action="append", default=[])
+    p_fix.add_argument("--require-initial-fail", action="store_true")
+    p_fix.add_argument("--max-steps", type=int, default=4)
+    p_fix.add_argument("--max-tokens", type=int, default=24000)
+    p_fix.add_argument("--audit-log", type=Path, default=Path("data/audit.jsonl"))
+    p_fix.add_argument("--arm", default="sentinel_agent")
+    p_fix.add_argument("--allow-held-out", action="store_true")
+
     return parser
 
 
@@ -422,6 +523,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             run_id=args.run_id,
             audit_path=args.audit_log,
             timeout_seconds=args.timeout,
+        )
+    if args.command == "fix":
+        return _cmd_fix(
+            repo=args.repo,
+            repo_dir=args.repo_dir,
+            db_path=args.db,
+            github_run_id=args.github_run_id,
+            log_file=args.log_file,
+            targets=args.target,
+            require_initial_fail=args.require_initial_fail,
+            max_steps=args.max_steps,
+            max_tokens=args.max_tokens,
+            audit_path=args.audit_log,
+            arm=args.arm,
+            allow_held_out=args.allow_held_out,
         )
     parser.error(f"Unknown command: {args.command}")
     return 2

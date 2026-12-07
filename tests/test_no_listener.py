@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from sentinel.agent import AgentBudget, run_sentinel_agent
 from sentinel.cli import main as cli_main
 from sentinel.gatekeeper import Gatekeeper
 from sentinel.localise import index_repository, localise_failure
@@ -153,3 +154,20 @@ def test_no_listening_sockets_in_cli_or_library(
         audit_log=audit,
     )
     assert sbx_res.verified is True
+
+    agent_res = run_sentinel_agent(
+        log_excerpt="FAILED test_app.py::test_f - AssertionError",
+        repo_id=idx_sum.repo_id,
+        repo_root=mini_repo,
+        store=SentinelStore(tmp_path / "doc.sqlite"),
+        sie=sie_triage,
+        test_targets=["test_app.py"],
+        budget=AgentBudget(max_steps=1, max_total_tokens=500),
+        audit_log=audit,
+    )
+    assert agent_res.outcome in {
+        "no_fix_found",
+        "escalated_triage",
+        "budget_exhausted",
+        "verified_ready_for_approval",
+    }
