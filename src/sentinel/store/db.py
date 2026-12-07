@@ -11,7 +11,7 @@ from pathlib import Path
 
 from sentinel.store.permissions import restrict_owner_only
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 _SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 _RUN_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
     ("job_name", "TEXT"),
@@ -226,6 +226,77 @@ class SentinelStore:
                 raise RuntimeError("SQLite did not return lastrowid for triage_results.")
             return int(cursor.lastrowid)
 
+    def get_repo_id(self, owner_repo: str) -> int | None:
+        """Look up repo row id by ``owner_repo``."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM repos WHERE owner_repo = ?;",
+                (owner_repo,),
+            ).fetchone()
+        return int(row["id"]) if row is not None else None
+
+    def get_chunk_hashes(self, repo_id: int) -> dict[tuple[str, int, int], str]:
+        """Return existing ``(file_path, start_line, end_line) -> content_sha256`` map."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT file_path, start_line, end_line, content_sha256
+                FROM code_chunks
+                WHERE repo_id = ?;
+                """,
+                (repo_id,),
+            ).fetchall()
+        return {
+            (str(r["file_path"]), int(r["start_line"]), int(r["end_line"])): str(
+                r["content_sha256"]
+            )
+            for r in rows
+        }
+
+    def upsert_code_chunks(
+        self,
+        *,
+        repo_id: int,
+        rows: list[tuple[str, int, int, str, str, str, str]],
+    ) -> int:
+        """Batch upsert code chunks and dense/sparse vectors into SQLite."""
+        if not rows:
+            return 0
+        now = datetime.now(UTC).isoformat()
+        payload = [(repo_id, *row, now) for row in rows]
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO code_chunks (
+                    repo_id, file_path, start_line, end_line, content_sha256,
+                    text, dense_json, sparse_json, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(repo_id, file_path, start_line, end_line) DO UPDATE SET
+                    content_sha256 = excluded.content_sha256,
+                    text = excluded.text,
+                    dense_json = excluded.dense_json,
+                    sparse_json = excluded.sparse_json,
+                    created_at = excluded.created_at;
+                """,
+                payload,
+            )
+        return len(rows)
+
+    def list_code_chunks(self, repo_id: int) -> list[dict[str, object]]:
+        """Load all indexed code chunks and vectors for ``repo_id``."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT file_path, start_line, end_line, text, dense_json, sparse_json
+                FROM code_chunks
+                WHERE repo_id = ?
+                ORDER BY id ASC;
+                """,
+                (repo_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def record_outbound_call(
         self,
         *,
@@ -322,6 +393,7 @@ class SentinelStore:
             "patches",
             "outbound_calls",
             "sie_calls",
+            "code_chunks",
         }
         if table not in allowed_tables:
             raise ValueError(f"Unknown table name: {table!r}")
@@ -334,6 +406,7 @@ class SentinelStore:
             "patches": "SELECT COUNT(*) FROM patches;",
             "outbound_calls": "SELECT COUNT(*) FROM outbound_calls;",
             "sie_calls": "SELECT COUNT(*) FROM sie_calls;",
+            "code_chunks": "SELECT COUNT(*) FROM code_chunks;",
         }
         with self.connect() as conn:
             row = conn.execute(queries[table]).fetchone()

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from sentinel.ingest import GitHubIngestor, ingest_target_runs
+from sentinel.localise import evaluate_localisation_split, index_repository
 from sentinel.sie import DEFAULT_MODELS_PATH, SentinelSIE, load_dotenv_safe, run_doctor
 from sentinel.store import SentinelStore, verify_audit_log
 from sentinel.triage import DEFAULT_TRIAGE_RULES_PATH, evaluate_triage_split
@@ -177,6 +178,70 @@ def _cmd_triage(
     return 0
 
 
+def _cmd_index(
+    *,
+    repo: str,
+    repo_dir: Path,
+    sha: str,
+    db_path: Path,
+    batch_size: int,
+    loc_count: int | None,
+) -> int:
+    store = SentinelStore(db_path)
+    store.init_schema()
+    with SentinelSIE(store=store) as sie:
+        summary = index_repository(
+            repo_dir=repo_dir,
+            owner_repo=repo,
+            pinned_sha=sha,
+            store=store,
+            sie=sie,
+            batch_size=batch_size,
+            loc_count=loc_count,
+        )
+    print(
+        f"Indexed {repo}@{sha[:8]}: total_chunks={summary.total_chunks}, "
+        f"embedded={summary.embedded_chunks}, cached_skipped={summary.skipped_cached}, "
+        f"batches={summary.batches}"
+    )
+    return 0
+
+
+def _cmd_localise(
+    *,
+    repo: str,
+    split: str,
+    db_path: Path,
+    top_k: int,
+) -> int:
+    store = SentinelStore(db_path)
+    store.init_schema()
+    repo_id = store.get_repo_id(repo)
+    if repo_id is None:
+        print(f"Repository {repo!r} not found in {db_path}; run 'index' first.", file=sys.stderr)
+        return 1
+    with SentinelSIE(store=store) as sie:
+        metrics, outcomes = evaluate_localisation_split(
+            repo_id=repo_id,
+            store=store,
+            sie=sie,
+            split=split,
+            top_k=top_k,
+        )
+    print(
+        f"Localise ({metrics.split}): recall@{top_k}={metrics.hits_at_5}/{metrics.evaluated_runs} "
+        f"({metrics.recall_at_5:.4f}), MRR={metrics.mrr:.4f}, "
+        f"code_only={metrics.code_only_hits_at_5}/{metrics.code_only_runs} "
+        f"({metrics.code_only_recall_at_5:.4f})"
+    )
+    for out in outcomes:
+        print(
+            f"  run={out.github_run_id} hit={out.hit_at_5} rr={out.reciprocal_rank:.3f} "
+            f"top5={out.predicted_files} fix={out.fix_files[:4]}"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the SENTINEL CLI argument parser."""
     parser = argparse.ArgumentParser(
@@ -227,6 +292,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_tri.add_argument("--rules", type=Path, default=DEFAULT_TRIAGE_RULES_PATH)
     p_tri.add_argument("--no-persist", action="store_true")
 
+    p_idx = sub.add_parser("index", help="Chunk and batch-embed a repository via SIE.")
+    p_idx.add_argument("--repo", default="pytest-dev/pytest")
+    p_idx.add_argument("--repo-dir", type=Path, default=Path("data/raw/repo"))
+    p_idx.add_argument("--sha", default="26a3e489cd504a7302540d0fd929fa91c54b0b20")
+    p_idx.add_argument("--db", type=Path, default=Path("data/sentinel.sqlite"))
+    p_idx.add_argument("--batch-size", type=int, default=32)
+    p_idx.add_argument("--loc", type=int, default=None)
+
+    p_loc = sub.add_parser("localise", help="Evaluate SIE localisation recall@k on a split.")
+    p_loc.add_argument("--repo", default="pytest-dev/pytest")
+    p_loc.add_argument("--split", default="dev", choices=["dev", "held_out"])
+    p_loc.add_argument("--db", type=Path, default=Path("data/sentinel.sqlite"))
+    p_loc.add_argument("--top-k", type=int, default=5)
+
     return parser
 
 
@@ -263,6 +342,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             db_path=args.db,
             rules_path=args.rules,
             no_persist=args.no_persist,
+        )
+    if args.command == "index":
+        return _cmd_index(
+            repo=args.repo,
+            repo_dir=args.repo_dir,
+            sha=args.sha,
+            db_path=args.db,
+            batch_size=args.batch_size,
+            loc_count=args.loc,
+        )
+    if args.command == "localise":
+        return _cmd_localise(
+            repo=args.repo,
+            split=args.split,
+            db_path=args.db,
+            top_k=args.top_k,
         )
     parser.error(f"Unknown command: {args.command}")
     return 2

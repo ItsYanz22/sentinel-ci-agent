@@ -489,7 +489,7 @@ class SentinelSIE:
             return []
         resolved_model = model_id or self._config.get_model("rerank")
         query_item = Item(text=query)
-        cand_items = [Item(text=c) for c in candidates]
+        cand_items = [Item(id=str(i), text=c) for i, c in enumerate(candidates)]
         kwargs: dict[str, Any] = {
             "wait_for_capacity": True,
             "provision_timeout_s": self.provision_timeout_s,

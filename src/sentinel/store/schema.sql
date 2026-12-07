@@ -75,3 +75,17 @@ CREATE TABLE IF NOT EXISTS sie_calls (
     upstream TEXT,
     fallback_reason TEXT
 );
+
+CREATE TABLE IF NOT EXISTS code_chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo_id INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+    file_path TEXT NOT NULL,
+    start_line INTEGER NOT NULL,
+    end_line INTEGER NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    text TEXT NOT NULL,
+    dense_json TEXT NOT NULL,
+    sparse_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(repo_id, file_path, start_line, end_line)
+);
