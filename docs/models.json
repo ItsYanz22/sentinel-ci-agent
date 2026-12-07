@@ -1,5 +1,5 @@
 {
-  "timestamp_utc": "2026-12-06T09:31:35.214568+00:00",
+  "timestamp_utc": "2026-12-07T04:53:13.144335+00:00",
   "endpoint": "https://api.superlinked.com",
   "catalog_count": 55,
   "catalog_models": [
@@ -91,7 +91,7 @@
       "capability": "quickstart_score",
       "model_id": "Qwen/Qwen3-Reranker-4B",
       "success": true,
-      "latency_ms": 516.0,
+      "latency_ms": 437.0,
       "items": 2,
       "outcome": "200 OK",
       "served_by": "local",
@@ -103,7 +103,7 @@
       "capability": "quickstart_extract",
       "model_id": "urchade/gliner_multi-v2.1",
       "success": true,
-      "latency_ms": 437.0,
+      "latency_ms": 453.0,
       "items": 1,
       "outcome": "200 OK",
       "served_by": "local",
@@ -115,7 +115,7 @@
       "capability": "quickstart_generate",
       "model_id": "Qwen/Qwen3.5-4B",
       "success": true,
-      "latency_ms": 1266.0,
+      "latency_ms": 907.0,
       "items": 1,
       "outcome": "200 OK",
       "served_by": "local",
@@ -127,7 +127,7 @@
       "capability": "cookbook_decide",
       "model_id": "fastino/GLiNER2.5-Decide",
       "success": true,
-      "latency_ms": 1000.0,
+      "latency_ms": 765.0,
       "items": 1,
       "outcome": "200 OK",
       "served_by": "local",
@@ -139,7 +139,7 @@
       "capability": "cookbook_guard",
       "model_id": "Qwen/Qwen3Guard-Gen-4B",
       "success": true,
-      "latency_ms": 562.0,
+      "latency_ms": 516.0,
       "items": 1,
       "outcome": "200 OK",
       "served_by": "local",
@@ -153,9 +153,9 @@
       "stage": "doctor",
       "model_id": "catalog",
       "task": "list_models",
-      "calls": 2,
-      "items": 2,
-      "total_latency_ms": 2422.0
+      "calls": 3,
+      "items": 3,
+      "total_latency_ms": 3532.0
     },
     {
       "stage": "doctor",
@@ -177,9 +177,9 @@
       "stage": "doctor",
       "model_id": "urchade/gliner_multi-v2.1",
       "task": "extract",
-      "calls": 2,
-      "items": 2,
-      "total_latency_ms": 937.0
+      "calls": 3,
+      "items": 3,
+      "total_latency_ms": 1375.0
     },
     {
       "stage": "doctor",
@@ -193,41 +193,105 @@
       "stage": "doctor",
       "model_id": "fastino/GLiNER2.5-Decide",
       "task": "decide",
-      "calls": 2,
-      "items": 2,
-      "total_latency_ms": 1734.0
+      "calls": 3,
+      "items": 3,
+      "total_latency_ms": 2484.0
     },
     {
       "stage": "doctor",
       "model_id": "Qwen/Qwen3Guard-Gen-4B",
       "task": "chat_completions",
-      "calls": 2,
-      "items": 2,
-      "total_latency_ms": 1046.0
+      "calls": 3,
+      "items": 3,
+      "total_latency_ms": 1546.0
     },
     {
       "stage": "doctor",
       "model_id": "BAAI/bge-m3",
       "task": "encode",
-      "calls": 1,
-      "items": 2,
-      "total_latency_ms": 438.0
+      "calls": 2,
+      "items": 4,
+      "total_latency_ms": 875.0
     },
     {
       "stage": "doctor",
       "model_id": "Qwen/Qwen3-Reranker-4B",
       "task": "score",
-      "calls": 1,
-      "items": 2,
-      "total_latency_ms": 500.0
+      "calls": 2,
+      "items": 4,
+      "total_latency_ms": 922.0
     },
     {
       "stage": "doctor",
       "model_id": "Qwen/Qwen3.5-4B",
       "task": "generate",
+      "calls": 2,
+      "items": 2,
+      "total_latency_ms": 2141.0
+    },
+    {
+      "stage": "ingest",
+      "model_id": "superlinked/pii-redact",
+      "task": "extract",
+      "calls": 108,
+      "items": 207,
+      "total_latency_ms": 152921.0
+    },
+    {
+      "stage": "triage",
+      "model_id": "urchade/gliner_multi-v2.1",
+      "task": "extract",
+      "calls": 86,
+      "items": 86,
+      "total_latency_ms": 49203.0
+    },
+    {
+      "stage": "triage",
+      "model_id": "fastino/GLiNER2.5-Decide",
+      "task": "decide",
+      "calls": 101,
+      "items": 101,
+      "total_latency_ms": 81075.0
+    },
+    {
+      "stage": "localise",
+      "model_id": "BAAI/bge-m3",
+      "task": "encode",
+      "calls": 136,
+      "items": 1967,
+      "total_latency_ms": 195730.0
+    },
+    {
+      "stage": "localise",
+      "model_id": "Qwen/Qwen3-Reranker-4B",
+      "task": "score",
+      "calls": 47,
+      "items": 974,
+      "total_latency_ms": 48300.0
+    },
+    {
+      "stage": "gatekeeper",
+      "model_id": "Qwen/Qwen3Guard-Gen-4B",
+      "task": "chat_completions",
+      "calls": 17,
+      "items": 17,
+      "total_latency_ms": 9782.0
+    },
+    {
+      "stage": "agent_smoke",
+      "model_id": "Qwen/Qwen3.8-27B-FP8",
+      "task": "chat_completions",
       "calls": 1,
       "items": 1,
-      "total_latency_ms": 1250.0
+      "total_latency_ms": 1547.0
+    },
+    {
+      "stage": "agent",
+      "model_id": "Qwen/Qwen3.8-27B-FP8",
+      "task": "chat_completions",
+      "calls": 7,
+      "items": 14,
+      "total_latency_ms": 25250.0
     }
   ]
 }

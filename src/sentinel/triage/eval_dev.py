@@ -80,6 +80,7 @@ def evaluate_triage_split(
     split: str = "dev",
     rules_path: object = DEFAULT_TRIAGE_RULES_PATH,
     persist: bool = True,
+    use_extract: bool = True,
 ) -> tuple[TriageMetrics, list[tuple[int, str, TriageDecision]]]:
     """Run triage on ``split`` rows in SQLite and return metrics + per-run decisions."""
     from pathlib import Path
@@ -94,7 +95,7 @@ def evaluate_triage_split(
         gh_run_id = int(str(row["github_run_id"]))
         gold = str(row.get("proxy_label") or "unknown")
         excerpt = str(row.get("log_excerpt") or "")
-        decision = classify_failure(excerpt, sie=sie, rules=rules)
+        decision = classify_failure(excerpt, sie=sie, rules=rules, use_extract=use_extract)
         pairs.append((gold, decision.predicted_label))
         details.append((gh_run_id, gold, decision))
         if persist:

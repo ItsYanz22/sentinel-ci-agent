@@ -56,6 +56,8 @@ def evaluate_localisation_split(
     sie: SentinelSIE,
     split: str = "dev",
     top_k: int = 5,
+    alpha_dense: float = 0.7,
+    use_rerank: bool = True,
 ) -> tuple[LocaliseEvalMetrics, list[LocaliseRunOutcome]]:
     """Evaluate recall@5 on ``proxy_label='real'`` runs in ``split``."""
     runs = [
@@ -76,6 +78,8 @@ def evaluate_localisation_split(
             store=store,
             sie=sie,
             top_k=top_k,
+            alpha_dense=alpha_dense,
+            use_rerank=use_rerank,
         )
         pred_paths = [item.file_path for item in ranked]
         rr = 0.0

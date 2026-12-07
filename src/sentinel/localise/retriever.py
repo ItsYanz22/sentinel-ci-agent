@@ -55,6 +55,7 @@ def localise_failure(
     candidate_chunks: int = 24,
     max_chunks_per_file: int = 2,
     alpha_dense: float = 0.7,
+    use_rerank: bool = True,
 ) -> list[LocalisedFile]:
     """Retrieve hybrid dense+sparse chunks and rerank via SIE ``Qwen/Qwen3-Reranker-4B``."""
     stored = store.list_code_chunks(repo_id)
@@ -108,6 +109,26 @@ def localise_failure(
         selected.append((h_score, row))
         if len(selected) >= candidate_chunks:
             break
+
+    if not use_rerank:
+        no_rerank_best: dict[str, LocalisedFile] = {}
+        for h_score, row in selected:
+            fpath = str(row["file_path"])
+            cand_obj = LocalisedFile(
+                file_path=fpath,
+                rerank_score=round(h_score, 6),
+                hybrid_score=round(h_score, 6),
+                start_line=int(str(row["start_line"])),
+                end_line=int(str(row["end_line"])),
+                snippet=str(row["text"])[:400],
+            )
+            prev = no_rerank_best.get(fpath)
+            if prev is None or cand_obj.hybrid_score > prev.hybrid_score:
+                no_rerank_best[fpath] = cand_obj
+        ranked_no_rerank = sorted(
+            no_rerank_best.values(), key=lambda f: f.hybrid_score, reverse=True
+        )
+        return ranked_no_rerank[:top_k]
 
     cand_texts = [str(row["text"]) for _, row in selected]
     reranked = sie.rerank(query_text, cand_texts, stage="localise")

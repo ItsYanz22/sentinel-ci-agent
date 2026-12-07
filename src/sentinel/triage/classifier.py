@@ -37,6 +37,7 @@ def classify_failure(
     rules_path: Path = DEFAULT_TRIAGE_RULES_PATH,
     min_confidence: float | None = None,
     min_margin: float | None = None,
+    use_extract: bool = True,
 ) -> TriageDecision:
     """Extract signals and classify a CI failure as real, flaky, infra, or not_sure."""
     cfg = rules if rules is not None else load_triage_rules(rules_path)
@@ -49,7 +50,7 @@ def classify_failure(
 
     extracted = extract_failure_signals(
         log_excerpt,
-        sie=sie,
+        sie=(sie if use_extract else None),
         labels=extract_cfg["labels"],
         max_input_words=int(extract_cfg.get("max_input_words", 220)),
         summary_max_words=int(thresh_cfg.get("summary_max_words", 120)),
